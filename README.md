@@ -55,5 +55,3 @@ docker compose down
 - NGINX - отображение сайта и передача запросов к backend;
 - Docker Compose - запуск всех сервисов;
 - OpenStreetMap - отображение карты.
-- Docker Compose — запуск всех сервисов;
-- OpenStreetMap — отображение карты.

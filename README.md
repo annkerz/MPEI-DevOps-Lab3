@@ -9,7 +9,7 @@ Frontend разработан на React, JavaScrips и CSS. Для отобра
 Для запуска приложения необходим [Docker Desktop](https://www.docker.com/products/docker-desktop/), который включает Docker Engine и Docker Compose.
 
 1. Склонируйте репозиторий или распакуйте архив проекта.
-2. В корневой папке выполните команду:
+2. В корневой папке проекта выполните команду:
 
    ```bash
    docker compose up -d

@@ -158,18 +158,54 @@ h1 { font-family: Manrope, sans-serif; color: #16263a; font-size: clamp(30px, 3.
 .page-footer { display: flex; justify-content: space-between; gap: 12px; padding: 20px 2px 0; color: #a0aab3; font-size: 9px; }
 .page-footer i { padding: 0 4px; color: #168c68; font-style: normal; }
 
-/* Leaflet / Leaflet Draw controls */
-.leaflet-container { font-family: 'DM Sans', sans-serif; background: #e7ece9; }
-.leaflet-control-zoom { border: 0 !important; box-shadow: 0 3px 12px rgba(32,50,59,.14) !important; overflow: hidden; border-radius: 9px !important; }
-.leaflet-control-zoom a { width: 31px !important; height: 31px !important; line-height: 31px !important; color: #31475b !important; border: 0 !important; }
-.leaflet-bar a:hover { background: #f1f8f4 !important; color: #168c68 !important; }
-.leaflet-draw-toolbar a { background-color: #fff; }
-.leaflet-draw-toolbar { border: 0 !important; border-radius: 9px !important; box-shadow: 0 3px 12px rgba(32,50,59,.14) !important; overflow: hidden; }
-.leaflet-draw-actions a { background: #1c8d69 !important; color: white !important; }
-.leaflet-popup-content-wrapper { border-radius: 11px; box-shadow: 0 5px 24px rgba(25,41,54,.16); }
-.leaflet-popup-content { margin: 12px 14px; min-width: 175px; }
-.map-popup { display: flex; flex-direction: column; gap: 5px; color: #647284; font-size: 10px; line-height: 1.4; }
-.map-popup strong { color: #22354a; font-size: 12px; }
+/* OpenLayers controls and custom map toolbar */
+.map .ol-viewport { font-family: 'DM Sans', sans-serif; background: #e7ece9; }
+.map.draw-mode .ol-viewport { cursor: crosshair; }
+.map .ol-control {
+  padding: 3px; border: 1px solid rgba(226, 234, 232, .9); border-radius: 10px;
+  background: rgba(255,255,255,.94); box-shadow: 0 3px 12px rgba(32,50,59,.14);
+}
+.map .ol-control button {
+  width: 29px; height: 29px; margin: 1px; border: 0; border-radius: 7px;
+  color: #31475b; background: #fff; font-size: 17px; font-weight: 500;
+}
+.map .ol-control button:hover, .map .ol-control button:focus {
+  color: #168c68; background: #f1f8f4;
+}
+.map .ol-zoom { top: auto; right: 14px; bottom: 17px; left: auto; }
+.map .ol-attribution { right: auto; bottom: 8px; left: 8px; max-width: calc(100% - 110px); }
+.map .ol-attribution button { width: 18px; height: 18px; font-size: 12px; }
+.map .ol-attribution ul { color: #607181; font-size: 9px; }
+.map-toolbar {
+  position: absolute; z-index: 8; top: 14px; left: 14px; display: flex; flex-wrap: wrap;
+  gap: 7px; max-width: calc(100% - 28px); padding: 6px; border: 1px solid #e5ece9;
+  border-radius: 12px; background: rgba(255,255,255,.96); box-shadow: 0 4px 16px rgba(32,50,59,.13);
+}
+.map-tool-button {
+  min-height: 34px; display: inline-flex; align-items: center; gap: 7px; padding: 0 11px;
+  border: 1px solid transparent; border-radius: 8px; color: #526476; background: transparent;
+  font-size: 10px; font-weight: 700; transition: background .15s, color .15s, border-color .15s;
+}
+.map-tool-button > span { color: #168c68; font-size: 16px; line-height: 1; }
+.map-tool-button:hover:not(:disabled) { color: #137b5b; background: #f1f8f4; }
+.map-tool-button.is-active { color: #116c50; border-color: #cceadd; background: #eaf7f0; }
+.map-tool-button.map-tool-finish { color: #fff; background: #168c68; }
+.map-tool-button.map-tool-finish > span { color: #fff; }
+.map-tool-button.map-tool-finish:hover { color: #fff; background: #0f7c5b; }
+.map-tool-button:disabled { cursor: not-allowed; opacity: .42; }
+.ol-event-popup { position: absolute; z-index: 12; min-width: 215px; }
+.ol-event-popup[hidden] { display: none; }
+.map-popup-content {
+  position: relative; display: flex; flex-direction: column; gap: 6px; padding: 14px 34px 13px 14px;
+  border: 1px solid #e8efec; border-radius: 12px; color: #647284; background: #fff;
+  box-shadow: 0 5px 24px rgba(25,41,54,.18); font-size: 10px; line-height: 1.4;
+}
+.map-popup-content strong { color: #22354a; font-size: 12px; }
+.map-popup-close {
+  position: absolute; top: 5px; right: 7px; width: 24px; height: 24px; border: 0; border-radius: 6px;
+  color: #7c8995; background: transparent; font-size: 19px; line-height: 1;
+}
+.map-popup-close:hover { color: #168c68; background: #f1f8f4; }
 
 @media (max-width: 1080px) {
   .workspace { grid-template-columns: minmax(0, 1.25fr) minmax(320px, .9fr); }

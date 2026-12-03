@@ -1,10 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import L from 'leaflet';
-import 'leaflet/dist/leaflet.css';
-import 'leaflet-draw/dist/leaflet.draw.css';
-import 'leaflet-draw';
+import Feature from 'ol/Feature.js';
+import OlMap from 'ol/Map.js';
+import Overlay from 'ol/Overlay.js';
+import View from 'ol/View.js';
+import Draw from 'ol/interaction/Draw.js';
+import Modify from 'ol/interaction/Modify.js';
+import Snap from 'ol/interaction/Snap.js';
+import Point from 'ol/geom/Point.js';
+import TileLayer from 'ol/layer/Tile.js';
+import VectorLayer from 'ol/layer/Vector.js';
+import OSM from 'ol/source/OSM.js';
+import VectorSource from 'ol/source/Vector.js';
+import CircleStyle from 'ol/style/Circle.js';
+import Fill from 'ol/style/Fill.js';
+import Stroke from 'ol/style/Stroke.js';
+import Style from 'ol/style/Style.js';
+import { fromLonLat, toLonLat } from 'ol/proj.js';
 
-const MOSCOW_CENTER = [55.760236, 37.618498];
+const MOSCOW_CENTER = [37.618498, 55.760236];
 const DATE_FORMAT = new Intl.DateTimeFormat('ru-RU', {
   day: 'numeric',
   month: 'long',
@@ -14,6 +27,21 @@ const DATE_FORMAT = new Intl.DateTimeFormat('ru-RU', {
   timeZone: 'Europe/Moscow',
 });
 const MONEY_FORMAT = new Intl.NumberFormat('ru-RU');
+
+const polygonStyle = new Style({
+  fill: new Fill({ color: 'rgba(24, 168, 121, 0.14)' }),
+  stroke: new Stroke({ color: '#18a879', width: 3 }),
+});
+
+function eventMarkerStyle(selected = false) {
+  return new Style({
+    image: new CircleStyle({
+      radius: selected ? 9 : 6,
+      fill: new Fill({ color: selected ? '#f08c38' : '#168c68' }),
+      stroke: new Stroke({ color: '#ffffff', width: 2 }),
+    }),
+  });
+}
 
 function formatDate(value) {
   if (!value) return 'Дата не указана';
@@ -68,9 +96,17 @@ function isPointInsidePolygon(longitude, latitude, polygon) {
   return inside;
 }
 
-function createPopup(event, genreName) {
+function createPopup(event, genreName, onClose) {
   const root = document.createElement('div');
-  root.className = 'map-popup';
+  root.className = 'map-popup-content';
+
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'map-popup-close';
+  close.setAttribute('aria-label', 'Закрыть карточку');
+  close.textContent = '×';
+  close.addEventListener('click', onClose);
+  root.appendChild(close);
 
   const title = document.createElement('strong');
   title.textContent = event.title || 'Без названия';
@@ -95,7 +131,7 @@ function toEvent(feature) {
   const coordinates = feature.geometry?.coordinates || [];
   return {
     ...properties,
-    id: feature.id || properties.id,
+    id: feature.id ?? properties.id,
     longitude: coordinates[0],
     latitude: coordinates[1],
     venue: properties.venue || null,
@@ -128,14 +164,35 @@ function buildFilterQuery({ genre, dateFrom, dateTo, polygon }) {
   return params;
 }
 
+function readPolygonCoordinates(feature) {
+  const ring = feature?.getGeometry()?.getCoordinates()?.[0] || [];
+  if (ring.length < 4) return [];
+
+  const coordinates = ring.slice();
+  const first = coordinates[0];
+  const last = coordinates[coordinates.length - 1];
+  if (first[0] === last[0] && first[1] === last[1]) coordinates.pop();
+
+  return coordinates.map((coordinate) => {
+    const [lng, lat] = toLonLat(coordinate);
+    return { lng, lat };
+  });
+}
+
 export default function App() {
   const mapElementRef = useRef(null);
+  const popupElementRef = useRef(null);
   const mapRef = useRef(null);
-  const drawnItemsRef = useRef(null);
+  const polygonSourceRef = useRef(null);
+  const markerSourceRef = useRef(null);
+  const drawInteractionRef = useRef(null);
+  const modifyInteractionRef = useRef(null);
+  const overlayRef = useRef(null);
   const polygonRef = useRef(null);
-  const markersRef = useRef(null);
   const markerByIdRef = useRef(new Map());
+  const drawModeRef = useRef('navigate');
 
+  const [drawMode, setDrawMode] = useState('navigate');
   const [polygon, setPolygon] = useState(null);
   const [genres, setGenres] = useState([]);
   const [genre, setGenre] = useState('');
@@ -171,116 +228,228 @@ export default function App() {
   useEffect(() => {
     if (!mapElementRef.current || mapRef.current) return undefined;
 
-    const map = L.map(mapElementRef.current, {
-      center: MOSCOW_CENTER,
-      zoom: 11,
-      zoomControl: true,
-      preferCanvas: true,
+    const polygonSource = new VectorSource({ wrapX: false });
+    const markerSource = new VectorSource({ wrapX: false });
+    polygonSourceRef.current = polygonSource;
+    markerSourceRef.current = markerSource;
+
+    const polygonLayer = new VectorLayer({ source: polygonSource, style: polygonStyle });
+    polygonLayer.setZIndex(10);
+
+    const markerLayer = new VectorLayer({
+      source: markerSource,
+      style: (feature) => eventMarkerStyle(Boolean(feature.get('selected'))),
+    });
+    markerLayer.setZIndex(20);
+
+    const map = new OlMap({
+      target: mapElementRef.current,
+      layers: [
+        new TileLayer({ source: new OSM() }),
+        polygonLayer,
+        markerLayer,
+      ],
+      view: new View({
+        center: fromLonLat(MOSCOW_CENTER),
+        zoom: 11,
+        minZoom: 8,
+        maxZoom: 19,
+      }),
     });
     mapRef.current = map;
 
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19,
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-    }).addTo(map);
-
-    const drawnItems = new L.FeatureGroup();
-    map.addLayer(drawnItems);
-    drawnItemsRef.current = drawnItems;
-
-    const drawControl = new L.Control.Draw({
-      position: 'topleft',
-      draw: {
-        polygon: {
-          allowIntersection: false,
-          showArea: true,
-          shapeOptions: { color: '#18a879', weight: 3, fillOpacity: 0.13 },
-        },
-        polyline: false,
-        rectangle: false,
-        circle: false,
-        circlemarker: false,
-        marker: false,
-      },
-      edit: { featureGroup: drawnItems, edit: true, remove: true },
+    const popupOverlay = new Overlay({
+      element: popupElementRef.current,
+      positioning: 'bottom-center',
+      offset: [0, -14],
+      stopEvent: true,
+      autoPan: { animation: { duration: 250 } },
     });
-    map.addControl(drawControl);
+    map.addOverlay(popupOverlay);
+    overlayRef.current = popupOverlay;
 
-    const readPolygon = () => {
-      const layer = drawnItems.getLayers()[0];
-      if (!layer) {
-        polygonRef.current = null;
-        setPolygon(null);
-        setResults([]);
-        setCandidateCount(null);
-        setSelectedEventId(null);
-        setStatus('idle');
-        return;
-      }
-      const rings = layer.getLatLngs();
-      const outerRing = Array.isArray(rings[0]) ? rings[0] : rings;
-      const points = outerRing.map(({ lat, lng }) => ({ lat, lng }));
-      polygonRef.current = points;
-      setPolygon(points);
+    const hidePopup = () => {
+      popupOverlay.setPosition(undefined);
+      if (popupElementRef.current) popupElementRef.current.hidden = true;
+    };
+
+    const clearSearchResults = () => {
       setResults([]);
       setCandidateCount(null);
       setSelectedEventId(null);
       setStatus('ready');
+      setError('');
+      hidePopup();
     };
 
-    map.on(L.Draw.Event.CREATED, (event) => {
-      drawnItems.clearLayers();
-      drawnItems.addLayer(event.layer);
-      readPolygon();
-      map.fitBounds(event.layer.getBounds(), { padding: [35, 35] });
-    });
-    map.on(L.Draw.Event.EDITED, readPolygon);
-    map.on(L.Draw.Event.DELETED, readPolygon);
+    const applyPolygon = (feature) => {
+      const points = readPolygonCoordinates(feature);
+      if (points.length < 3) return;
+      polygonRef.current = points;
+      setPolygon(points);
+      clearSearchResults();
+    };
 
-    markersRef.current = L.layerGroup().addTo(map);
-    window.setTimeout(() => map.invalidateSize(), 100);
+    const drawInteraction = new Draw({
+      source: polygonSource,
+      type: 'Polygon',
+      stopClick: true,
+      style: polygonStyle,
+    });
+    drawInteraction.setActive(false);
+    drawInteraction.on('drawstart', () => {
+      polygonSource.clear();
+      polygonRef.current = null;
+      setPolygon(null);
+      clearSearchResults();
+    });
+    drawInteraction.on('drawend', (event) => {
+      polygonSource.getFeatures().slice().forEach((feature) => {
+        if (feature !== event.feature) polygonSource.removeFeature(feature);
+      });
+      applyPolygon(event.feature);
+      // Draw dispatches drawend before placing the feature in the VectorSource.
+      // Deactivate it on the next task so the completed geometry is committed first.
+      window.setTimeout(() => {
+        drawInteraction.setActive(false);
+        modifyInteraction.setActive(true);
+      }, 0);
+      drawModeRef.current = 'edit';
+      setDrawMode('edit');
+      const geometry = event.feature.getGeometry();
+      if (geometry) map.getView().fit(geometry.getExtent(), {
+        padding: [75, 75, 75, 75],
+        maxZoom: 15,
+        duration: 300,
+      });
+    });
+
+    const modifyInteraction = new Modify({
+      source: polygonSource,
+      pixelTolerance: 12,
+    });
+    modifyInteraction.setActive(false);
+    modifyInteraction.on('modifyend', () => {
+      const feature = polygonSource.getFeatures()[0];
+      if (feature) applyPolygon(feature);
+    });
+
+    const snapInteraction = new Snap({ source: polygonSource });
+    map.addInteraction(drawInteraction);
+    map.addInteraction(modifyInteraction);
+    // Snap добавляется последним, чтобы первым обрабатывать перемещение указателя.
+    map.addInteraction(snapInteraction);
+
+    drawInteractionRef.current = drawInteraction;
+    modifyInteractionRef.current = modifyInteraction;
+
+    map.on('singleclick', (event) => {
+      if (drawModeRef.current === 'draw') return;
+      const hit = map.forEachFeatureAtPixel(event.pixel, (feature, layer) => (
+        layer === markerLayer ? feature : undefined
+      ));
+      if (hit) {
+        setSelectedEventId(hit.get('eventId'));
+      } else {
+        setSelectedEventId(null);
+      }
+    });
+
+    const resizeTimer = window.setTimeout(() => map.updateSize(), 120);
 
     return () => {
-      map.remove();
+      window.clearTimeout(resizeTimer);
+      map.setTarget(undefined);
       mapRef.current = null;
-      drawnItemsRef.current = null;
-      markersRef.current = null;
+      polygonSourceRef.current = null;
+      markerSourceRef.current = null;
+      drawInteractionRef.current = null;
+      modifyInteractionRef.current = null;
+      overlayRef.current = null;
       markerByIdRef.current.clear();
     };
   }, []);
 
   useEffect(() => {
-    const markerLayer = markersRef.current;
-    const map = mapRef.current;
-    if (!markerLayer || !map) return;
-
-    markerLayer.clearLayers();
+    const source = markerSourceRef.current;
+    if (!source) return;
+    source.clear(true);
     markerByIdRef.current.clear();
 
     results.forEach((event) => {
       if (!Number.isFinite(event.latitude) || !Number.isFinite(event.longitude)) return;
-      const selected = event.id === selectedEventId;
-      const marker = L.circleMarker([event.latitude, event.longitude], {
-        radius: selected ? 9 : 6,
-        color: '#ffffff',
-        weight: 2,
-        fillColor: selected ? '#f08c38' : '#168c68',
-        fillOpacity: 1,
+      const marker = new Feature({
+        geometry: new Point(fromLonLat([event.longitude, event.latitude])),
       });
-      marker.bindPopup(createPopup(event, genreNames[event.genre_code] || event.genre_code || 'Событие'));
-      marker.on('click', () => setSelectedEventId(event.id));
-      marker.addTo(markerLayer);
+      marker.set('eventId', event.id);
+      source.addFeature(marker);
       markerByIdRef.current.set(event.id, marker);
     });
+  }, [results]);
 
-    if (selectedEventId && markerByIdRef.current.has(selectedEventId)) {
-      markerByIdRef.current.get(selectedEventId).openPopup();
+  useEffect(() => {
+    const overlay = overlayRef.current;
+    const popupElement = popupElementRef.current;
+    if (!overlay || !popupElement) return;
+
+    markerByIdRef.current.forEach((feature, id) => {
+      feature.set('selected', id === selectedEventId);
+    });
+
+    const event = results.find((item) => item.id === selectedEventId);
+    const marker = markerByIdRef.current.get(selectedEventId);
+    if (!event || !marker) {
+      overlay.setPosition(undefined);
+      popupElement.hidden = true;
+      return;
     }
+
+    popupElement.replaceChildren(createPopup(
+      event,
+      genreNames[event.genre_code] || event.genre_code || 'Событие',
+      () => setSelectedEventId(null),
+    ));
+    popupElement.hidden = false;
+    overlay.setPosition(marker.getGeometry().getCoordinates());
   }, [results, selectedEventId, genreNames]);
 
+  const handleToggleDraw = useCallback(() => {
+    const nextMode = drawMode === 'draw' ? 'navigate' : 'draw';
+    if (nextMode !== 'draw') drawInteractionRef.current?.abortDrawing();
+    drawInteractionRef.current?.setActive(nextMode === 'draw');
+    modifyInteractionRef.current?.setActive(nextMode === 'edit');
+    drawModeRef.current = nextMode;
+    setDrawMode(nextMode);
+    if (nextMode === 'draw') setError('');
+  }, [drawMode]);
+
+  const handleToggleEdit = useCallback(() => {
+    const nextMode = drawMode === 'edit' ? 'navigate' : 'edit';
+    drawInteractionRef.current?.setActive(false);
+    modifyInteractionRef.current?.setActive(nextMode === 'edit');
+    drawModeRef.current = nextMode;
+    setDrawMode(nextMode);
+  }, [drawMode]);
+
+  const handleFinishDrawing = useCallback(() => {
+    const finishedFeature = drawInteractionRef.current?.finishDrawing();
+    if (!finishedFeature) {
+      setError('Чтобы завершить многоугольник, добавьте минимум три вершины.');
+    }
+  }, []);
+
   const handleClearPolygon = useCallback(() => {
-    drawnItemsRef.current?.clearLayers();
+    drawInteractionRef.current?.abortDrawing();
+    polygonSourceRef.current?.clear();
+    markerSourceRef.current?.clear();
+    drawInteractionRef.current?.setActive(false);
+    modifyInteractionRef.current?.setActive(false);
     polygonRef.current = null;
+    markerByIdRef.current.clear();
+    overlayRef.current?.setPosition(undefined);
+    if (popupElementRef.current) popupElementRef.current.hidden = true;
+    drawModeRef.current = 'navigate';
+    setDrawMode('navigate');
     setPolygon(null);
     setResults([]);
     setCandidateCount(null);
@@ -328,12 +497,16 @@ export default function App() {
     setSelectedEventId(event.id);
     const map = mapRef.current;
     if (map && Number.isFinite(event.latitude) && Number.isFinite(event.longitude)) {
-      map.panTo([event.latitude, event.longitude]);
-      markerByIdRef.current.get(event.id)?.openPopup();
+      map.getView().animate({
+        center: fromLonLat([event.longitude, event.latitude]),
+        zoom: Math.max(map.getView().getZoom() || 11, 14),
+        duration: 350,
+      });
     }
   }, []);
 
-  const polygonReady = polygon && polygon.length >= 3;
+  const polygonReady = Boolean(polygon && polygon.length >= 3);
+  const showMapTip = !polygonReady || drawMode === 'draw' || drawMode === 'edit';
 
   return (
     <div className="app-shell">
@@ -383,11 +556,49 @@ export default function App() {
               </div>
             </div>
             <div className="map-frame">
-              <div ref={mapElementRef} className="map" aria-label="Карта для рисования области поиска" />
-              {!polygonReady && (
+              <div
+                ref={mapElementRef}
+                className={`map ${drawMode === 'draw' ? 'draw-mode' : ''}`}
+                aria-label="Карта для рисования области поиска"
+              />
+              <div className="map-toolbar" aria-label="Инструменты карты">
+                <button
+                  type="button"
+                  className={`map-tool-button ${drawMode === 'draw' ? 'is-active' : ''}`}
+                  onClick={handleToggleDraw}
+                  aria-pressed={drawMode === 'draw'}
+                >
+                  <span aria-hidden="true">＋</span> Нарисовать полигон
+                </button>
+                <button
+                  type="button"
+                  className={`map-tool-button ${drawMode === 'edit' ? 'is-active' : ''}`}
+                  onClick={handleToggleEdit}
+                  disabled={!polygonReady}
+                  aria-pressed={drawMode === 'edit'}
+                >
+                  <span aria-hidden="true">⌁</span> Изменить вершины
+                </button>
+                {drawMode === 'draw' && (
+                  <button type="button" className="map-tool-button map-tool-finish" onClick={handleFinishDrawing}>
+                    <span aria-hidden="true">✓</span> Готово
+                  </button>
+                )}
+              </div>
+              <div ref={popupElementRef} className="ol-event-popup" hidden />
+              {showMapTip && (
                 <div className="map-tip">
                   <span className="map-tip-icon">✎</span>
-                  <span><b>Нарисуйте многоугольник</b><small>Нажмите на инструмент «Полигон» слева на карте и отметьте вершины</small></span>
+                  <span>
+                    <b>{drawMode === 'draw' ? 'Добавляйте вершины щелчками' : polygonReady ? 'Редактирование области' : 'Нарисуйте многоугольник'}</b>
+                    <small>
+                      {drawMode === 'draw'
+                        ? 'Каждый щелчок добавляет вершину. После трёх точек нажмите «Готово».'
+                        : polygonReady
+                          ? 'Перетаскивайте вершины, чтобы изменить границы поиска.'
+                          : 'Нажмите «Нарисовать полигон», затем отметьте минимум три точки.'}
+                    </small>
+                  </span>
                 </div>
               )}
             </div>

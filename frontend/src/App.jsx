@@ -9,12 +9,14 @@ import Snap from 'ol/interaction/Snap.js';
 import Point from 'ol/geom/Point.js';
 import TileLayer from 'ol/layer/Tile.js';
 import VectorLayer from 'ol/layer/Vector.js';
+import Cluster from 'ol/source/Cluster.js';
 import OSM from 'ol/source/OSM.js';
 import VectorSource from 'ol/source/Vector.js';
 import CircleStyle from 'ol/style/Circle.js';
 import Fill from 'ol/style/Fill.js';
 import Stroke from 'ol/style/Stroke.js';
 import Style from 'ol/style/Style.js';
+import Text from 'ol/style/Text.js';
 import { fromLonLat, toLonLat } from 'ol/proj.js';
 
 const MOSCOW_CENTER = [37.618498, 55.760236];
@@ -41,6 +43,36 @@ function eventMarkerStyle(selected = false) {
       stroke: new Stroke({ color: '#ffffff', width: 2 }),
     }),
   });
+}
+
+const clusterStyleCache = new Map();
+
+function eventClusterStyle(clusterFeature) {
+  const members = clusterFeature.get('features') || [];
+  if (members.length <= 1) {
+    return eventMarkerStyle(Boolean(members[0]?.get('selected')));
+  }
+
+  const selected = members.some((feature) => feature.get('selected'));
+  const cacheKey = `${members.length}-${selected}`;
+  if (!clusterStyleCache.has(cacheKey)) {
+    const radius = members.length < 10 ? 17 : members.length < 100 ? 20 : 23;
+    clusterStyleCache.set(cacheKey, new Style({
+      image: new CircleStyle({
+        radius,
+        fill: new Fill({ color: selected ? '#e58a3a' : '#168c68' }),
+        stroke: new Stroke({ color: '#ffffff', width: 3 }),
+      }),
+      text: new Text({
+        text: String(members.length),
+        font: '700 12px "DM Sans", sans-serif',
+        fill: new Fill({ color: '#ffffff' }),
+        textAlign: 'center',
+        textBaseline: 'middle',
+      }),
+    }));
+  }
+  return clusterStyleCache.get(cacheKey);
 }
 
 function formatDate(value) {
@@ -126,6 +158,53 @@ function createPopup(event, genreName, onClose) {
   return root;
 }
 
+function createClusterPopup(events, onSelect, onClose) {
+  const root = document.createElement('div');
+  root.className = 'map-popup-content map-cluster-popup-content';
+
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'map-popup-close';
+  close.setAttribute('aria-label', 'Закрыть список событий');
+  close.textContent = '×';
+  close.addEventListener('click', onClose);
+  root.appendChild(close);
+
+  const title = document.createElement('strong');
+  title.textContent = `События рядом: ${events.length}`;
+  root.appendChild(title);
+
+  const hint = document.createElement('span');
+  hint.className = 'cluster-popup-hint';
+  hint.textContent = 'Выберите мероприятие, чтобы открыть его карточку';
+  root.appendChild(hint);
+
+  const list = document.createElement('div');
+  list.className = 'cluster-popup-list';
+  events
+    .slice()
+    .sort((a, b) => new Date(a.starts_at) - new Date(b.starts_at))
+    .forEach((event) => {
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = 'cluster-popup-event';
+
+      const eventTitle = document.createElement('b');
+      eventTitle.textContent = event.title || 'Без названия';
+      item.appendChild(eventTitle);
+
+      const eventDetails = document.createElement('span');
+      const venue = event.venue?.name || event.venue?.formatted_address || 'Площадка не указана';
+      eventDetails.textContent = `${formatDate(event.starts_at)} · ${venue}`;
+      item.appendChild(eventDetails);
+
+      item.addEventListener('click', () => onSelect(event));
+      list.appendChild(item);
+    });
+  root.appendChild(list);
+  return root;
+}
+
 function toEvent(feature) {
   const properties = feature.properties || {};
   const coordinates = feature.geometry?.coordinates || [];
@@ -185,12 +264,16 @@ export default function App() {
   const mapRef = useRef(null);
   const polygonSourceRef = useRef(null);
   const markerSourceRef = useRef(null);
+  const clusterSourceRef = useRef(null);
+  const markerLayerRef = useRef(null);
   const drawInteractionRef = useRef(null);
   const modifyInteractionRef = useRef(null);
   const overlayRef = useRef(null);
   const polygonRef = useRef(null);
   const markerByIdRef = useRef(new Map());
   const drawModeRef = useRef('navigate');
+  const popupModeRef = useRef('none');
+  const genreNamesRef = useRef({});
 
   const [drawMode, setDrawMode] = useState('navigate');
   const [polygon, setPolygon] = useState(null);
@@ -209,6 +292,10 @@ export default function App() {
     () => Object.fromEntries(genres.map((item) => [item.code, item.name])),
     [genres],
   );
+
+  useEffect(() => {
+    genreNamesRef.current = genreNames;
+  }, [genreNames]);
 
   useEffect(() => {
     let cancelled = false;
@@ -230,17 +317,24 @@ export default function App() {
 
     const polygonSource = new VectorSource({ wrapX: false });
     const markerSource = new VectorSource({ wrapX: false });
+    const clusterSource = new Cluster({
+      source: markerSource,
+      distance: 42,
+      minDistance: 16,
+    });
     polygonSourceRef.current = polygonSource;
     markerSourceRef.current = markerSource;
+    clusterSourceRef.current = clusterSource;
 
     const polygonLayer = new VectorLayer({ source: polygonSource, style: polygonStyle });
     polygonLayer.setZIndex(10);
 
     const markerLayer = new VectorLayer({
-      source: markerSource,
-      style: (feature) => eventMarkerStyle(Boolean(feature.get('selected'))),
+      source: clusterSource,
+      style: eventClusterStyle,
     });
     markerLayer.setZIndex(20);
+    markerLayerRef.current = markerLayer;
 
     const map = new OlMap({
       target: mapElementRef.current,
@@ -269,8 +363,10 @@ export default function App() {
     overlayRef.current = popupOverlay;
 
     const hidePopup = () => {
+      popupModeRef.current = 'none';
       popupOverlay.setPosition(undefined);
       if (popupElementRef.current) popupElementRef.current.hidden = true;
+      setSelectedEventId(null);
     };
 
     const clearSearchResults = () => {
@@ -349,8 +445,52 @@ export default function App() {
         layer === markerLayer ? feature : undefined
       ));
       if (hit) {
-        setSelectedEventId(hit.get('eventId'));
+        const members = hit.get('features') || [];
+        const mapPopup = popupElementRef.current;
+        if (!mapPopup) return;
+        if (members.length > 1) {
+          popupModeRef.current = 'cluster';
+          setSelectedEventId(null);
+          mapPopup.replaceChildren(createClusterPopup(
+            members.map((feature) => feature.get('eventData')).filter(Boolean),
+            (selectedEvent) => {
+              const marker = markerByIdRef.current.get(selectedEvent.id);
+              if (!marker) return;
+              popupModeRef.current = 'event';
+              setSelectedEventId(selectedEvent.id);
+              mapPopup.replaceChildren(createPopup(
+                selectedEvent,
+                genreNamesRef.current[selectedEvent.genre_code] || selectedEvent.genre_code || 'Событие',
+                hidePopup,
+              ));
+              mapPopup.hidden = false;
+              popupOverlay.setPosition(marker.getGeometry().getCoordinates());
+              markerLayer.changed();
+            },
+            hidePopup,
+          ));
+          mapPopup.hidden = false;
+          popupOverlay.setPosition(hit.getGeometry().getCoordinates());
+        } else if (members.length === 1) {
+          const member = members[0];
+          const selectedEvent = member.get('eventData');
+          const marker = markerByIdRef.current.get(member.get('eventId'));
+          if (selectedEvent && marker) {
+            popupModeRef.current = 'event';
+            setSelectedEventId(selectedEvent.id);
+            mapPopup.replaceChildren(createPopup(
+              selectedEvent,
+              genreNamesRef.current[selectedEvent.genre_code] || selectedEvent.genre_code || 'Событие',
+              hidePopup,
+            ));
+            mapPopup.hidden = false;
+            popupOverlay.setPosition(marker.getGeometry().getCoordinates());
+          }
+        }
       } else {
+        popupModeRef.current = 'none';
+        popupOverlay.setPosition(undefined);
+        if (popupElementRef.current) popupElementRef.current.hidden = true;
         setSelectedEventId(null);
       }
     });
@@ -363,6 +503,8 @@ export default function App() {
       mapRef.current = null;
       polygonSourceRef.current = null;
       markerSourceRef.current = null;
+      clusterSourceRef.current = null;
+      markerLayerRef.current = null;
       drawInteractionRef.current = null;
       modifyInteractionRef.current = null;
       overlayRef.current = null;
@@ -382,6 +524,7 @@ export default function App() {
         geometry: new Point(fromLonLat([event.longitude, event.latitude])),
       });
       marker.set('eventId', event.id);
+      marker.set('eventData', event);
       source.addFeature(marker);
       markerByIdRef.current.set(event.id, marker);
     });
@@ -396,14 +539,21 @@ export default function App() {
       feature.set('selected', id === selectedEventId);
     });
 
+    markerLayerRef.current?.changed();
+
+    // Пока открыт список кластера, не заменяем его пустой карточкой выбора.
+    if (popupModeRef.current === 'cluster' && selectedEventId === null) return;
+
     const event = results.find((item) => item.id === selectedEventId);
     const marker = markerByIdRef.current.get(selectedEventId);
     if (!event || !marker) {
       overlay.setPosition(undefined);
       popupElement.hidden = true;
+      if (popupModeRef.current !== 'cluster') popupModeRef.current = 'none';
       return;
     }
 
+    popupModeRef.current = 'event';
     popupElement.replaceChildren(createPopup(
       event,
       genreNames[event.genre_code] || event.genre_code || 'Событие',
@@ -494,6 +644,7 @@ export default function App() {
   }, [genre, dateFrom, dateTo]);
 
   const selectEvent = useCallback((event) => {
+    popupModeRef.current = 'event';
     setSelectedEventId(event.id);
     const map = mapRef.current;
     if (map && Number.isFinite(event.latitude) && Number.isFinite(event.longitude)) {
@@ -603,7 +754,7 @@ export default function App() {
               )}
             </div>
             <div className="map-footer">
-              <span><i className="legend-dot" /> События внутри выбранной области</span>
+              <span><i className="legend-dot" /> События внутри области · число на маркере — количество событий</span>
               <button type="button" className="text-button" onClick={handleClearPolygon} disabled={!polygonReady && results.length === 0}>Очистить карту</button>
             </div>
           </div>

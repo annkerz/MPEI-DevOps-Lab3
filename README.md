@@ -24,7 +24,7 @@ Frontend разработан на React, JavaScrips и CSS. Для отобра
 docker compose ps
 ```
 
-Остановить контейнеры, сохранив базу данных:
+Остановить контейнеры:
 
 ```bash
 docker compose down
@@ -41,17 +41,10 @@ docker compose down
 
 ## Что в Docker
 
-- `db` - PostgreSQL с PostGIS, хранит данные приложения.
-- `backend` - готовый API, обрабатывает запросы.
-- `frontend` - React-приложение, которое отображается через NGINX.
+`db` - PostgreSQL с PostGIS, хранит данные приложения, `backend` - готовый API, обрабатывает запросы, `frontend` - React-приложение, которое отображается через NGINX.
 
 Все сервисы запускаются через `compose.yml`. Данные базы сохраняются в Docker volume.
 
 ## Что используется
 
-- React - создание интерфейса приложения;
-- OpenLayers - отображение карты и рисование многоугольников;
-- Vite - сборка frontend;
-- NGINX - отображение сайта и передача запросов к backend;
-- Docker Compose - запуск всех сервисов;
-- OpenStreetMap - отображение карты.
+React - создание интерфейса приложения, OpenLayers - отображение карты и рисование многоугольников, Vite - сборка frontend, NGINX - отображение сайта и передача запросов к backend, Docker Compose - запуск всех сервисов, OpenStreetMap - отображение карты.

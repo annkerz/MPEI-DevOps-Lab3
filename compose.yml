@@ -25,7 +25,6 @@ services:
       PG_DB_NAME: ${POSTGRES_DB:-moscow_events}
       PG_USER_NAME: ${POSTGRES_USER:-postgres}
       PG_USER_PASSWORD: ${POSTGRES_PASSWORD:-moscow_events_password}
-      SEED_MODE: sample
     depends_on:
       db:
         condition: service_healthy
